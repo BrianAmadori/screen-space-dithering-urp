@@ -87,10 +87,12 @@ public class DitheringFeature : ScriptableRendererFeature
         renderer.EnqueuePass(ditheringPass);
     }
 
+#if UNITY_2021_2_OR_NEWER
     protected override void Dispose(bool disposing)
     {
         ditheringPass?.Dispose();
     }
+#endif
 
     private void OnDisable()
     {

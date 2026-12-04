@@ -57,12 +57,8 @@ public class DitheringPass : ScriptableRenderPass
         temporaryColorTexture.Init("_TemporaryColorTexture");
 
         ditheringShader = Shader.Find("Hidden/Dithering/Dithering Image Effect");
-        ditheringMaterial = new Material(ditheringShader);
-        ditheringMaterial.hideFlags = HideFlags.HideAndDontSave;
-
         noiseLutShader = Shader.Find("Hidden/Post FX/Grain Generator");
-        noiseLutMaterial = new Material(noiseLutShader);
-        noiseLutMaterial.hideFlags = HideFlags.HideAndDontSave;
+        CreateMissingMaterials();
 
         if (settings.dstType == DitheringFeature.Target.TextureID)
         {
@@ -107,6 +103,9 @@ public class DitheringPass : ScriptableRenderPass
 
         if (palette == null)
             return;
+
+        // A renderer data asset shared by two renderers can dispose this pass while the other renderer still runs it.
+        CreateMissingMaterials();
 
         CommandBuffer cmd = CommandBufferPool.Get(profilerTag);
         RenderTextureDescriptor opaqueDesc = renderingData.cameraData.cameraTargetDescriptor;
@@ -238,15 +237,36 @@ public class DitheringPass : ScriptableRenderPass
         cmd.ReleaseTemporaryRT(temporaryColorTexture.id);
     }
 
-    /// <summary>Releases the grain texture. The pass builds a new one if it renders again.</summary>
+    /// <summary>Destroys the pass's materials and releases the grain texture. The pass creates new ones if it renders again.</summary>
     public void Dispose()
     {
+        CoreUtils.Destroy(ditheringMaterial);
+        CoreUtils.Destroy(noiseLutMaterial);
+        ditheringMaterial = null;
+        noiseLutMaterial = null;
+
         if (grainTexture == null)
             return;
 
         grainTexture.Release();
         CoreUtils.Destroy(grainTexture);
         grainTexture = null;
+    }
+
+    /// <summary>Creates whichever of the dithering and grain generator materials doesn't exist yet.</summary>
+    private void CreateMissingMaterials()
+    {
+        if (ditheringMaterial == null)
+        {
+            ditheringMaterial = new Material(ditheringShader);
+            ditheringMaterial.hideFlags = HideFlags.HideAndDontSave;
+        }
+
+        if (noiseLutMaterial == null)
+        {
+            noiseLutMaterial = new Material(noiseLutShader);
+            noiseLutMaterial.hideFlags = HideFlags.HideAndDontSave;
+        }
     }
 
     /// <summary>Records the draw that fills the grain texture with gray or colored grain, allocating the texture first if needed.</summary>
