@@ -388,12 +388,24 @@ public class DitheringPass : ScriptableRenderPass
         texture = null;
     }
 
+#if UNITY_EDITOR
+    /// <summary>Editor time at the first edit-mode flow frame. Flow time counts from it, so a long editor session keeps float precision.</summary>
+    private static double editorFlowTimeOrigin = -1d;
+#endif
+
     /// <summary>Seconds on the clock that drives the grain flow. Edit mode uses the editor's clock, so the Game view previews the flow.</summary>
     private static float GetFlowTime()
     {
 #if UNITY_EDITOR
         if (!Application.isPlaying)
-            return (float)UnityEditor.EditorApplication.timeSinceStartup;
+        {
+            double editorTime = UnityEditor.EditorApplication.timeSinceStartup;
+
+            if (editorFlowTimeOrigin < 0d)
+                editorFlowTimeOrigin = editorTime;
+
+            return (float)(editorTime - editorFlowTimeOrigin);
+        }
 #endif
 
         return Time.unscaledTime;
