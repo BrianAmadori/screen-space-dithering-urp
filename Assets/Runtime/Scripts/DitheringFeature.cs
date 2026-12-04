@@ -37,6 +37,8 @@ public class DitheringFeature : ScriptableRendererFeature
 
     public override void Create()
     {
+        // Create reruns on every inspector change, so the replaced pass releases its grain texture first.
+        ditheringPass?.Dispose();
         ditheringPass = new DitheringPass(settings.Event, settings, name);
 
 #if !UNITY_2021_2_OR_NEWER
@@ -83,5 +85,16 @@ public class DitheringFeature : ScriptableRendererFeature
 
         ditheringPass.Setup(renderer, needsDepth);
         renderer.EnqueuePass(ditheringPass);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        ditheringPass?.Dispose();
+    }
+
+    private void OnDisable()
+    {
+        // A domain reload drops the managed pass without disposing it, which would leak its grain texture.
+        ditheringPass?.Dispose();
     }
 }

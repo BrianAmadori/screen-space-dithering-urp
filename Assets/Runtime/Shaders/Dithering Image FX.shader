@@ -66,7 +66,6 @@ Shader "Hidden/Dithering/Dithering Image Effect"
 				};
 
 				#include "Dithering Base.cginc"
-				#include "GrainUtils.cginc"
 
 				UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
 
