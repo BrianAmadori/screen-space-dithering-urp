@@ -70,9 +70,10 @@ float Step3BW(float2 uv)
 
 float3 Step3(float2 uv)
 {
-    float a = Step2(uv, 0u);
-    float b = Step2(uv, 0u);
-    float c = Step2(uv, 0u);
+    // Each channel gets its own seed, so the three channels hold independent grain.
+    float a = Step2(uv, 1u);
+    float b = Step2(uv, 2u);
+    float c = Step2(uv, 3u);
     return float3(a, b, c);
 }
 
