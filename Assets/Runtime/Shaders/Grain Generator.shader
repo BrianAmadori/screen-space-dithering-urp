@@ -8,15 +8,26 @@ Shader "Hidden/Post FX/Grain Generator"
         #include "GrainUtils.cginc"
         #include "Common_Grain.cginc"
 
-        float4 FragGrain(VaryingsDefault i) : SV_Target
+        // Scales the crisp grain to the soft grain's strength: std(Step2) / std(Step1) for uniform noise,
+        // derived from the two kernels (0.02727 / 0.15404).
+        #define CRISP_GRAIN_SCALE 0.17705
+
+        // Gray grain: soft grain in red, crisp grain in green.
+        float2 FragGrain(VaryingsDefault i) : SV_Target
         {
-            float grain = Step3BW(i.uv * GRAIN_TEXTURE_SIZE);
-            return float4(grain.xxx, 1.0);
+            float2 texel = i.uv * _GrainTextureSize;
+            return float2(Step2(texel, 0u), Step1(texel, 0u) * CRISP_GRAIN_SCALE);
         }
 
         float4 FragGrainColored(VaryingsDefault i) : SV_Target
         {
-            float3 grain = Step3(i.uv * GRAIN_TEXTURE_SIZE);
+            float3 grain = Step3(i.uv * _GrainTextureSize);
+            return float4(grain, 1.0);
+        }
+
+        float4 FragGrainColoredCrisp(VaryingsDefault i) : SV_Target
+        {
+            float3 grain = Step3Crisp(i.uv * _GrainTextureSize) * CRISP_GRAIN_SCALE;
             return float4(grain, 1.0);
         }
 
@@ -42,6 +53,16 @@ Shader "Hidden/Post FX/Grain Generator"
 
                 #pragma vertex VertDefault
                 #pragma fragment FragGrainColored
+
+            ENDCG
+        }
+
+        Pass
+        {
+            CGPROGRAM
+
+                #pragma vertex VertDefault
+                #pragma fragment FragGrainColoredCrisp
 
             ENDCG
         }
