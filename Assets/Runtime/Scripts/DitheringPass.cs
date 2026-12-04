@@ -20,6 +20,9 @@ public class DitheringPass : ScriptableRenderPass
 
     private const string GrainFollowsCameraKeyword = "DITHERING_GRAIN_FOLLOWS_CAMERA";
 
+    /// <summary>Side length, in texels, of the square grain texture. Must match GRAIN_TEXTURE_SIZE in GrainUtils.cginc.</summary>
+    private const int GrainTextureSize = 512;
+
     private Shader ditheringShader = null;
     private Material ditheringMaterial = null;
     private Shader noiseLutShader = null;
@@ -34,8 +37,13 @@ public class DitheringPass : ScriptableRenderPass
 
     RenderTargetHandle temporaryColorTexture;
     RenderTargetHandle destinationTexture;
-    RenderTargetHandle noiseLutTexture;
     string profilerTag;
+
+    /// <summary>Grain texture the dithering material samples. Its content never changes, so the pass builds it once and keeps it.</summary>
+    private RenderTexture grainTexture;
+
+    /// <summary>Whether grainTexture holds colored grain rather than gray grain.</summary>
+    private bool grainTextureColored;
 
 #if !UNITY_2020_2_OR_NEWER // v8
 	private ScriptableRenderer renderer;
@@ -47,15 +55,10 @@ public class DitheringPass : ScriptableRenderPass
         this.settings = settings;
         profilerTag = tag;
         temporaryColorTexture.Init("_TemporaryColorTexture");
-        noiseLutTexture.Init("_NoiseLutTexture");
 
         ditheringShader = Shader.Find("Hidden/Dithering/Dithering Image Effect");
-        ditheringMaterial = new Material(ditheringShader);
-        ditheringMaterial.hideFlags = HideFlags.HideAndDontSave;
-
         noiseLutShader = Shader.Find("Hidden/Post FX/Grain Generator");
-        noiseLutMaterial = new Material(noiseLutShader);
-        noiseLutMaterial.hideFlags = HideFlags.HideAndDontSave;
+        CreateMissingMaterials();
 
         if (settings.dstType == DitheringFeature.Target.TextureID)
         {
@@ -100,6 +103,9 @@ public class DitheringPass : ScriptableRenderPass
 
         if (palette == null)
             return;
+
+        // A renderer data asset shared by two renderers can dispose this pass while the other renderer still runs it.
+        CreateMissingMaterials();
 
         CommandBuffer cmd = CommandBufferPool.Get(profilerTag);
         RenderTextureDescriptor opaqueDesc = renderingData.cameraData.cameraTargetDescriptor;
@@ -164,18 +170,13 @@ public class DitheringPass : ScriptableRenderPass
             rndOffsetY = Random.Range(0, 1f);
         }
 
-        RenderTextureDescriptor lutDesc = new RenderTextureDescriptor(512, 512, RenderTextureFormat.ARGBHalf, 0);
-        cmd.GetTemporaryRT(noiseLutTexture.id, lutDesc, FilterMode.Point);
-        RenderTargetIdentifier lutDestinationTarget = new RenderTargetIdentifier(noiseLutTexture.id);
-        
-        // Write over noise lut texture
-        Blit(cmd,
-            new RenderTargetIdentifier(BuiltinRenderTextureType.None),
-            noiseLutTexture.Identifier(),
-            noiseLutMaterial,
-            ditheringSettings.grainColored ? 1 : 0);
-        
-        cmd.SetGlobalTexture(_GrainTex, lutDestinationTarget);
+        // A lost graphics device discards the texture's content, which IsCreated reports.
+        bool grainTextureIsCurrent = grainTexture != null && grainTexture.IsCreated() && grainTextureColored == ditheringSettings.grainColored;
+
+        if (!grainTextureIsCurrent)
+            GenerateGrainTexture(cmd, ditheringSettings.grainColored);
+
+        cmd.SetGlobalTexture(_GrainTex, grainTexture);
         
         // Dithering Phase
         Material material = ditheringMaterial;
@@ -192,7 +193,7 @@ public class DitheringPass : ScriptableRenderPass
         material.SetFloat(_PatternSize, patTex.width);
         material.SetTexture(_PatternTex, patTex);
         material.SetVector(_Grain_Params1, new Vector2(ditheringSettings.grainLuminanceContribution, ditheringSettings.grainIntensity * 20f));
-        material.SetVector(_Grain_Params2, new Vector4((float)opaqueDesc.width / (float)lutDesc.width / ditheringSettings.grainSize, (float)opaqueDesc.height / (float)lutDesc.height / ditheringSettings.grainSize, rndOffsetX, rndOffsetY));
+        material.SetVector(_Grain_Params2, new Vector4((float)opaqueDesc.width / GrainTextureSize / ditheringSettings.grainSize, (float)opaqueDesc.height / GrainTextureSize / ditheringSettings.grainSize, rndOffsetX, rndOffsetY));
 
         // Global values and keywords travel inside this camera's command buffer. Two dithering cameras can render
         // in the same frame (shot transitions) and share this pass's one material.
@@ -233,7 +234,62 @@ public class DitheringPass : ScriptableRenderPass
             cmd.ReleaseTemporaryRT(destinationTexture.id);
         }
 
-        cmd.ReleaseTemporaryRT(noiseLutTexture.id);
         cmd.ReleaseTemporaryRT(temporaryColorTexture.id);
+    }
+
+    /// <summary>Destroys the pass's materials and releases the grain texture. The pass creates new ones if it renders again.</summary>
+    public void Dispose()
+    {
+        CoreUtils.Destroy(ditheringMaterial);
+        CoreUtils.Destroy(noiseLutMaterial);
+        ditheringMaterial = null;
+        noiseLutMaterial = null;
+
+        if (grainTexture == null)
+            return;
+
+        grainTexture.Release();
+        CoreUtils.Destroy(grainTexture);
+        grainTexture = null;
+    }
+
+    /// <summary>Creates whichever of the dithering and grain generator materials doesn't exist yet.</summary>
+    private void CreateMissingMaterials()
+    {
+        if (ditheringMaterial == null)
+        {
+            ditheringMaterial = new Material(ditheringShader);
+            ditheringMaterial.hideFlags = HideFlags.HideAndDontSave;
+        }
+
+        if (noiseLutMaterial == null)
+        {
+            noiseLutMaterial = new Material(noiseLutShader);
+            noiseLutMaterial.hideFlags = HideFlags.HideAndDontSave;
+        }
+    }
+
+    /// <summary>Records the draw that fills the grain texture with gray or colored grain, allocating the texture first if needed.</summary>
+    private void GenerateGrainTexture(CommandBuffer cmd, bool colored)
+    {
+        if (grainTexture == null)
+        {
+            grainTexture = new RenderTexture(GrainTextureSize, GrainTextureSize, 0, RenderTextureFormat.ARGBHalf);
+            grainTexture.name = "_GrainTex";
+            grainTexture.hideFlags = HideFlags.HideAndDontSave;
+            grainTexture.filterMode = FilterMode.Point;
+            grainTexture.wrapMode = TextureWrapMode.Repeat;
+        }
+
+        if (!grainTexture.IsCreated())
+            grainTexture.Create();
+
+        int generatorPass = 0;
+
+        if (colored)
+            generatorPass = 1;
+
+        Blit(cmd, new RenderTargetIdentifier(BuiltinRenderTextureType.None), grainTexture, noiseLutMaterial, generatorPass);
+        grainTextureColored = colored;
     }
 }

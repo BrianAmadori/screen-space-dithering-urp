@@ -3,22 +3,20 @@ Shader "Hidden/Post FX/Grain Generator"
     CGINCLUDE
         
         #pragma exclude_renderers d3d11_9x
-        #pragma target 3.0
+        #pragma target 3.5
         #include "UnityCG.cginc"
         #include "GrainUtils.cginc"
         #include "Common_Grain.cginc"
-    
-        float _Phase;
-    
+
         float4 FragGrain(VaryingsDefault i) : SV_Target
         {
-            float grain = Step3BW(i.uv * float2(512.0, 512.0), _Phase);
+            float grain = Step3BW(i.uv * GRAIN_TEXTURE_SIZE);
             return float4(grain.xxx, 1.0);
         }
 
         float4 FragGrainColored(VaryingsDefault i) : SV_Target
         {
-            float3 grain = Step3(i.uv * float2(512.0, 512.0), _Phase);
+            float3 grain = Step3(i.uv * GRAIN_TEXTURE_SIZE);
             return float4(grain, 1.0);
         }
 
