@@ -34,7 +34,9 @@ Shader "Hidden/Dithering/Dithering Image Effect"
 			CGPROGRAM
 				#pragma vertex vert
 				#pragma fragment frag
+				#pragma target 3.5
 				#pragma multi_compile __ DITHERING_GRAIN_FOLLOWS_CAMERA
+				#pragma multi_compile __ DITHERING_GRAIN_FLOW
 
 				sampler2D _MainTex;
 				sampler2D _PaletteTex;
@@ -46,8 +48,8 @@ Shader "Hidden/Dithering/Dithering Image Effect"
 				float _PatternScale;
 
 				half2 _Grain_Params1; // x: lum_contrib, y: intensity
-				half4 _Grain_Params2; // x: xscale, h: yscale, z: xoffset, w: yoffset
-				sampler2D _GrainTex;
+				float4 _Grain_Params2; // x: grain texels per screen pixel, zw: random grain offset in texels
+				float _GrainShowOnly;  // 1 shows the grain alone, without the scene or the palette
 
 				float4 _GrainScreenSize;            // xy: render target size in pixels
 				float2 _GrainRotationOffset;            // how far camera rotation moved the image, in pixels
@@ -66,6 +68,7 @@ Shader "Hidden/Dithering/Dithering Image Effect"
 				};
 
 				#include "Dithering Base.cginc"
+				#include "GrainSampling.cginc"
 
 				UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
 
@@ -106,7 +109,25 @@ Shader "Hidden/Dithering/Dithering Image Effect"
 				
 					float4 c = tex2D(_MainTex, i.uv);
 					float2 grainPixel = GetGrainPixelCenter(i.uv);
-					float4 grain = tex2D(_GrainTex, frac(grainPixel / _GrainScreenSize.xy * _Grain_Params2.xy + _Grain_Params2.zw));
+
+					#if DITHERING_GRAIN_FLOW
+					float3 grainValue = SampleFlowingGrain(grainPixel, _Grain_Params2.x);
+					#else
+					float3 grainValue = SampleGrainTexel(grainPixel * _Grain_Params2.x + _Grain_Params2.zw);
+					#endif
+
+					if (_GrainShowOnly > 0.5)
+					{
+						// Mid gray plus the magnified grain, as it would read on a gamma-space screen.
+						half3 grainView = 0.5 + grainValue * 9.0;
+						#ifndef UNITY_COLORSPACE_GAMMA
+						grainView = GammaToLinearSpace(grainView);
+						#endif
+						return fixed4(grainView, 1.0);
+					}
+
+					// The grain's alpha is 1, so the grain scales alpha along with the color.
+					float4 grain = float4(grainValue, 1.0);
 
 					#ifndef UNITY_COLORSPACE_GAMMA
 					c = pow(c, 0.454545);				
